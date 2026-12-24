@@ -438,6 +438,7 @@ func TestFetchAndUnmarshal_ErrorBody(t *testing.T) {
 		{"message box", "<div class='messagebox error'>\n\t\tInvalid object or user\n\t</div>", "Invalid object or user"},
 		{"error inside the root", "<guild id=\"0\">\n<error>Guild not found.</error>\n</guild>", "Guild not found."},
 		{"no message", `<errors/>`, "no message given"},
+		{"truncated", `<errors><error><message>Invalid user`, "unreadable error body"},
 	}
 
 	for _, tt := range tests {

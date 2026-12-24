@@ -21,17 +21,18 @@ const (
 //go:embed chicago.tzdata
 var zoneData []byte
 
-// location returns BGG's time zone, preferring the system's database because
-// it may hold rules newer than the embedded copy.
+// location returns BGG's time zone.
 var location = sync.OnceValue(func() *time.Location {
-	if loc, err := time.LoadLocation(zoneName); err == nil {
-		return loc
-	}
-	return embeddedLocation()
+	return loadLocation(time.LoadLocation, zoneData)
 })
 
-func embeddedLocation() *time.Location {
-	loc, err := time.LoadLocationFromTZData(zoneName, zoneData)
+// loadLocation loads the zone from the system's database, which may hold rules
+// newer than the embedded copy, and falls back to that copy without one.
+func loadLocation(fromSystem func(name string) (*time.Location, error), embedded []byte) *time.Location {
+	if loc, err := fromSystem(zoneName); err == nil {
+		return loc
+	}
+	loc, err := time.LoadLocationFromTZData(zoneName, embedded)
 	if err != nil {
 		panic(fmt.Sprintf("bggtime: embedded time zone data is invalid: %v", err))
 	}

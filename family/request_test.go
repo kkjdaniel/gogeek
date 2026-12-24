@@ -144,3 +144,15 @@ func TestQueryFamily_DescriptionEntities(t *testing.T) {
 	require.Len(t, family.Items, 1)
 	require.Equal(t, "One\nf\u00fcr", family.Items[0].Description)
 }
+
+func TestQueryFamily_MalformedItem(t *testing.T) {
+	defer testutils.ActivateMocks()()
+
+	testutils.SetupMockResponderWithBody(t, constants.FamilyEndpoint+"?id=2&type="+BoardGameFamily,
+		`<items><item type="boardgamefamily" id="two"></item></items>`, 200)
+
+	client := gogeek.NewClient(gogeek.APIKey("test-key"))
+	family, err := Query(context.Background(), client, 2, BoardGameFamily)
+	require.ErrorIs(t, err, gogeek.ErrUnmarshalError)
+	require.Nil(t, family)
+}

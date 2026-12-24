@@ -168,3 +168,15 @@ func TestQueryPlays_NonIntegerScores(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryPlays_MalformedPlayer(t *testing.T) {
+	defer testutils.ActivateMocks()()
+
+	testutils.SetupMockResponderWithBody(t, constants.PlaysEndpoint+"?username=example_user",
+		`<plays><play id="1"><players><player name="One" score="7" win="maybe"/></players></play></plays>`, 200)
+
+	client := gogeek.NewClient(gogeek.APIKey("test-key"))
+	plays, err := Query(context.Background(), client, "example_user")
+	require.ErrorIs(t, err, gogeek.ErrUnmarshalError, "only scores may be non-integers")
+	require.Nil(t, plays)
+}
