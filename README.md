@@ -104,6 +104,8 @@ client := gogeek.NewClient(
 - Every query takes a `context.Context`, so requests can be cancelled or given deadlines
 - The `thing` query accepts any number of IDs; batches of more than 20 are split into multiple rate-limited requests automatically
 - Query filters use per-package options (e.g. `plays.WithPage(2)`, `collection.WithOwned(true)`); invalid option values return an error wrapping `gogeek.ErrInvalidOption` before any request is made
+- Failed queries return errors you can check with `errors.Is`, such as `gogeek.ErrAPIError` for an unknown username or `gogeek.ErrMaxRetriesExceeded` when BGG is still preparing a response
+- Date and time filters (`collection.WithModifiedSince`, `thread.WithMinArticleDate`) accept a `time.Time` in any zone and convert it to US Central, the zone BGG uses
 - Some options request extra data, such as `thing.WithVideos()`, which populates each item's `Videos` field with its community-submitted videos
 
 ## API support

@@ -91,3 +91,56 @@ func TestQueryFamily_InvalidType(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidFamilyType, "Query should reject unknown family types")
 	require.Nil(t, family)
 }
+
+func TestQueryFamily_AlternateNames(t *testing.T) {
+	primary := Name{Type: "primary", SortIndex: 1, Value: "Game: Example"}
+	alternate := Name{Type: "alternate", SortIndex: 1, Value: "Example: Solo"}
+	const primaryXML = `<name type="primary" sortindex="1" value="Game: Example"/>`
+	const alternateXML = `<name type="alternate" sortindex="1" value="Example: Solo"/>`
+
+	tests := []struct {
+		name       string
+		names      string
+		expected   Name
+		alternates []Name
+	}{
+		{"primary first", primaryXML + alternateXML, primary, []Name{alternate}},
+		{"primary last", alternateXML + primaryXML, primary, []Name{alternate}},
+		{"no primary", alternateXML, alternate, nil},
+		{"no names", "", Name{}, nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer testutils.ActivateMocks()()
+
+			testutils.SetupMockResponderWithBody(t, constants.FamilyEndpoint+"?id=2&type="+BoardGameFamily,
+				`<items><item type="boardgamefamily" id="2">`+tt.names+`<description>About</description></item></items>`, 200)
+
+			client := gogeek.NewClient(gogeek.APIKey("test-key"))
+			family, err := Query(context.Background(), client, 2, BoardGameFamily)
+			require.NoError(t, err)
+			require.Equal(t, []Item{{
+				Type:           "boardgamefamily",
+				ID:             2,
+				Name:           tt.expected,
+				AlternateNames: tt.alternates,
+				Description:    "About",
+			}}, family.Items)
+		})
+	}
+}
+
+func TestQueryFamily_DescriptionEntities(t *testing.T) {
+	defer testutils.ActivateMocks()()
+
+	// BGG escapes descriptions twice.
+	testutils.SetupMockResponderWithBody(t, constants.FamilyEndpoint+"?id=2&type="+BoardGameFamily,
+		`<items><item type="boardgamefamily" id="2"><description>One&amp;#10;f&amp;uuml;r</description></item></items>`, 200)
+
+	client := gogeek.NewClient(gogeek.APIKey("test-key"))
+	family, err := Query(context.Background(), client, 2, BoardGameFamily)
+	require.NoError(t, err)
+	require.Len(t, family.Items, 1)
+	require.Equal(t, "One\nf\u00fcr", family.Items[0].Description)
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"net/url"
 	"strconv"
 	"strings"
@@ -94,6 +95,10 @@ func Query(ctx context.Context, client *gogeek.Client, ids []int, opts ...Option
 		var page Items
 		if err := request.FetchAndUnmarshal(ctx, client, queryURL, &page); err != nil {
 			return nil, err
+		}
+		for i := range page.Items {
+			// BGG escapes descriptions twice, so entities survive the XML decoding.
+			page.Items[i].Description = html.UnescapeString(page.Items[i].Description)
 		}
 		all.Items = append(all.Items, page.Items...)
 	}

@@ -9,6 +9,7 @@ import (
 
 	gogeek "github.com/kkjdaniel/gogeek/v3"
 	"github.com/kkjdaniel/gogeek/v3/constants"
+	"github.com/kkjdaniel/gogeek/v3/internal/bggtime"
 	"github.com/kkjdaniel/gogeek/v3/internal/request"
 )
 
@@ -74,11 +75,12 @@ func WithMinArticleID(id int) Option {
 	}
 }
 
-// WithMinArticleDate restricts results to articles posted on or after the
-// given date.
+// WithMinArticleDate restricts results to articles posted at or after the
+// given moment. It is converted to US Central time, the zone BGG reads it in,
+// so the zone of the time.Time does not matter.
 func WithMinArticleDate(date time.Time) Option {
 	return func(params url.Values) error {
-		params.Set("minarticledate", date.Format("2006-01-02 15:04:05"))
+		params.Set("minarticledate", bggtime.Format(date))
 		return nil
 	}
 }

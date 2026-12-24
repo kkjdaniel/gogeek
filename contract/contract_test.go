@@ -353,9 +353,9 @@ func TestContract_Hot(t *testing.T) {
 func TestContract_User(t *testing.T) {
 	client := newClient(t)
 	ctx := context.Background()
-	url := constants.UserEndpoint + "?name=" + knownUsername
+	url := constants.UserEndpoint + "?buddies=1&guilds=1&hot=1&name=" + knownUsername + "&top=1"
 
-	result, err := user.Query(ctx, client, knownUsername)
+	result, err := user.Query(ctx, client, knownUsername, user.WithHot())
 	require.NoError(t, err, "user.Query should not error")
 	require.NotNil(t, result, "result should not be nil")
 
@@ -584,6 +584,44 @@ func TestContract_Thread(t *testing.T) {
 	rawXML, err := fetchRawXML(ctx, client, url)
 	require.NoError(t, err, "fetching raw XML for coverage check")
 	assertFieldCoverage(t, rawXML, thread.ThreadDetail{}, "thread")
+}
+
+// BGG reads date filters in US Central time without documenting it, so check
+// that a filter set to the moment of a post is exact in winter and summer.
+func TestContract_Thread_MinArticleDate(t *testing.T) {
+	client := newClient(t)
+
+	tests := []struct {
+		name      string
+		threadID  int
+		articleID int
+		posted    string
+	}{
+		{"winter", knownThreadID, 808653, "2006-02-17T08:43:17-06:00"},
+		{"summer", 2000000, 29174094, "2018-05-27T12:59:37-05:00"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			posted, err := time.Parse(time.RFC3339, tt.posted)
+			require.NoError(t, err)
+
+			returned := func(since time.Time) bool {
+				result, err := thread.Query(context.Background(), client, tt.threadID,
+					thread.WithMinArticleDate(since.UTC()))
+				require.NoError(t, err, "thread.Query with a minimum date should not error")
+				for _, article := range result.Articles {
+					if article.ID == tt.articleID {
+						return true
+					}
+				}
+				return false
+			}
+
+			assert.True(t, returned(posted), "article should be returned from the moment it was posted")
+			assert.False(t, returned(posted.Add(time.Second)), "article should not be returned a second later")
+		})
+	}
 }
 
 func TestContract_Thread_Count(t *testing.T) {

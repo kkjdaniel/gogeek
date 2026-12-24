@@ -3,9 +3,9 @@
 package request
 
 import (
+	"bytes"
 	"context"
 	"encoding/xml"
-	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	gogeek "github.com/kkjdaniel/gogeek/v3"
 )
@@ -24,37 +25,27 @@ import (
 const maxBackoff = 30 * time.Second
 
 var (
-	cdataRegex       = regexp.MustCompile(`(?s)<!\[CDATA\[(.*?)\]\]>`)
-	entityRegex      = regexp.MustCompile(`&(amp|lt|gt|apos|quot|#[0-9]+|#x[0-9a-fA-F]+);`)
-	htmlEntityRegex  = regexp.MustCompile(`&([a-zA-Z]+);`)
-	controlCharRegex = regexp.MustCompile(`[\x00-\x08\x0B\x0C\x0E-\x1F]`)
-)
-
-var (
-	// ErrEmptyResponse is returned when the response body is empty
-	ErrEmptyResponse = errors.New("empty response body")
-	// ErrHTTPError is returned when the HTTP request fails
-	ErrHTTPError = errors.New("HTTP request failed")
-	// ErrUnexpectedStatusCode is returned when the HTTP status code is not 200
-	ErrUnexpectedStatusCode = errors.New("unexpected status code")
-	// ErrMaxRetriesExceeded is returned when the maximum number of retries is exceeded
-	ErrMaxRetriesExceeded = errors.New("exceeded maximum retries while waiting for BGG to process request")
-	// ErrUnmarshalError is returned when the XML response cannot be unmarshalled
-	ErrUnmarshalError = errors.New("failed to unmarshal XML response")
+	// tokenRegex matches the parts of a response that need individual handling:
+	// a whole CDATA section, or an ampersand along with the rest of the entity
+	// or character reference it introduces, if any.
+	tokenRegex = regexp.MustCompile(`(?s)<!\[CDATA\[.*?\]\]>|&(?:#[0-9]+;|#x[0-9a-fA-F]+;|[a-zA-Z][a-zA-Z0-9]*;)?`)
+	// illegalCharRegex matches characters that XML 1.0 forbids.
+	illegalCharRegex = regexp.MustCompile(`[\x00-\x08\x0B\x0C\x0E-\x1F\x{FFFE}\x{FFFF}]`)
 )
 
 // FetchAndUnmarshal performs an authenticated, rate-limited GET request to
 // url and unmarshals the XML response into v. It retries on 202 (BGG still
 // processing), 429, and 503, honouring Retry-After when present and
 // otherwise applying exponential backoff with jitter. All other non-200
-// statuses and transport errors fail immediately.
+// statuses and transport errors fail immediately, as does a 200 whose body
+// describes an error rather than data.
 func FetchAndUnmarshal(ctx context.Context, client *gogeek.Client, url string, v any) error {
 	maxRetries, baseDelay := client.RetryPolicy()
 
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrHTTPError, err)
+			return fmt.Errorf("%w: %v", gogeek.ErrHTTPError, err)
 		}
 
 		if err := client.Prepare(ctx, req); err != nil {
@@ -63,7 +54,7 @@ func FetchAndUnmarshal(ctx context.Context, client *gogeek.Client, url string, v
 
 		resp, err := client.HTTPClient().Do(req)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrHTTPError, err)
+			return fmt.Errorf("%w: %w", gogeek.ErrHTTPError, err)
 		}
 
 		if isRetryable(resp.StatusCode) {
@@ -75,9 +66,9 @@ func FetchAndUnmarshal(ctx context.Context, client *gogeek.Client, url string, v
 				// it — polling again later may succeed. 429/503 mean the
 				// server refused throughout.
 				if resp.StatusCode == http.StatusAccepted {
-					return ErrMaxRetriesExceeded
+					return gogeek.ErrMaxRetriesExceeded
 				}
-				return fmt.Errorf("%w: %d", ErrUnexpectedStatusCode, resp.StatusCode)
+				return fmt.Errorf("%w: %d", gogeek.ErrUnexpectedStatusCode, resp.StatusCode)
 			}
 
 			if err := sleepCtx(ctx, backoffDelay(baseDelay, attempt, retryAfter)); err != nil {
@@ -90,15 +81,15 @@ func FetchAndUnmarshal(ctx context.Context, client *gogeek.Client, url string, v
 		_ = resp.Body.Close()
 
 		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("%w: %d", ErrUnexpectedStatusCode, resp.StatusCode)
+			return fmt.Errorf("%w: %d", gogeek.ErrUnexpectedStatusCode, resp.StatusCode)
 		}
 
 		if readErr != nil {
-			return fmt.Errorf("%w: failed to read response body: %v", ErrHTTPError, readErr)
+			return fmt.Errorf("%w: failed to read response body: %w", gogeek.ErrHTTPError, readErr)
 		}
 
 		if len(body) == 0 {
-			return ErrEmptyResponse
+			return gogeek.ErrEmptyResponse
 		}
 
 		return unmarshalXML(body, v)
@@ -115,10 +106,13 @@ func isRetryable(statusCode int) bool {
 
 // backoffDelay computes the wait before the next attempt: the server's
 // Retry-After when given, otherwise exponential backoff with equal jitter,
-// both capped at maxBackoff.
+// both capped at maxBackoff. A base of zero disables the exponential backoff.
 func backoffDelay(base time.Duration, attempt int, retryAfter time.Duration) time.Duration {
 	if retryAfter > 0 {
 		return min(retryAfter, maxBackoff)
+	}
+	if base <= 0 {
+		return 0
 	}
 
 	delay := base << attempt
@@ -159,44 +153,134 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 func unmarshalXML(body []byte, v any) error {
 	body = fixMalformedXML(body)
 
+	if err := findAPIError(body); err != nil {
+		return err
+	}
+
 	if err := xml.Unmarshal(body, v); err != nil {
-		return fmt.Errorf("%w: failed to unmarshal into %T: %v", ErrUnmarshalError, v, err)
+		return fmt.Errorf("%w: failed to unmarshal into %T: %v", gogeek.ErrUnmarshalError, v, err)
 	}
 
 	return nil
 }
 
-func fixMalformedXML(data []byte) []byte {
-	xmlStr := string(data)
+// findAPIError returns the error described by a response body, or nil when the
+// body holds data. Without this check an error body would unmarshal cleanly
+// into an empty result. BGG reports errors in several shapes:
+//
+//	<errors><error><message>Invalid username specified</message></error></errors>
+//	<error message="Not Found"/>
+//	<div class='messagebox error'>Invalid object or user</div>
+//	<guild id="0"><error>Guild not found.</error></guild>
+//
+// Only the root and its first child are inspected, so the cost does not grow
+// with the size of the response.
+func findAPIError(body []byte) error {
+	decoder := xml.NewDecoder(bytes.NewReader(body))
 
-	cdataSections := make(map[string]string)
-	xmlStr = cdataRegex.ReplaceAllStringFunc(xmlStr, func(match string) string {
-		placeholder := fmt.Sprintf("CDATA_PLACEHOLDER_%d", len(cdataSections))
-		cdataSections[placeholder] = match
-		return placeholder
-	})
-
-	xmlStr = entityRegex.ReplaceAllStringFunc(xmlStr, func(s string) string {
-		return "ENTITY_PLACEHOLDER" + s[1:]
-	})
-
-	xmlStr = htmlEntityRegex.ReplaceAllStringFunc(xmlStr, func(s string) string {
-		unescaped := html.UnescapeString(s)
-		if unescaped != s {
-			return unescaped
+	for depth := 0; depth < 2; {
+		token, err := decoder.Token()
+		if err != nil {
+			// Malformed XML is left for the caller's unmarshal to report.
+			return nil
 		}
-		return s
-	})
 
-	xmlStr = strings.ReplaceAll(xmlStr, "&", "&amp;")
-
-	xmlStr = strings.ReplaceAll(xmlStr, "ENTITY_PLACEHOLDER", "&")
-
-	for placeholder, cdata := range cdataSections {
-		xmlStr = strings.ReplaceAll(xmlStr, placeholder, cdata)
+		switch element := token.(type) {
+		case xml.StartElement:
+			if isErrorElement(element.Name.Local, depth == 0) {
+				return decodeAPIError(decoder, element)
+			}
+			depth++
+		case xml.EndElement:
+			return nil
+		}
 	}
 
-	xmlStr = controlCharRegex.ReplaceAllString(xmlStr, "")
+	return nil
+}
+
+func isErrorElement(name string, isRoot bool) bool {
+	switch name {
+	case "error":
+		return true
+	case "errors", "div", "html":
+		return isRoot
+	}
+	return false
+}
+
+func decodeAPIError(decoder *xml.Decoder, start xml.StartElement) error {
+	var detail struct {
+		Attr    string `xml:"message,attr"`
+		Message string `xml:"message"`
+		Nested  string `xml:"error>message"`
+		Text    string `xml:",chardata"`
+	}
+	if err := decoder.DecodeElement(&detail, &start); err != nil {
+		return fmt.Errorf("%w: unreadable error body: %v", gogeek.ErrAPIError, err)
+	}
+
+	for _, message := range []string{detail.Attr, detail.Message, detail.Nested, detail.Text} {
+		if message = strings.Join(strings.Fields(message), " "); message != "" {
+			return fmt.Errorf("%w: %s", gogeek.ErrAPIError, message)
+		}
+	}
+	return fmt.Errorf("%w: no message given", gogeek.ErrAPIError)
+}
+
+// fixMalformedXML repairs the parts of BGG's output that a strict XML parser
+// rejects: bare ampersands, HTML entities, invalid UTF-8, and characters that
+// XML forbids, whether written literally or as character references. CDATA
+// sections keep their content, other than forbidden characters.
+func fixMalformedXML(data []byte) []byte {
+	xmlStr := strings.ToValidUTF8(string(data), "\uFFFD")
+	xmlStr = tokenRegex.ReplaceAllStringFunc(xmlStr, fixToken)
+	xmlStr = illegalCharRegex.ReplaceAllString(xmlStr, "")
 
 	return []byte(xmlStr)
+}
+
+func fixToken(token string) string {
+	switch token {
+	case "&":
+		return "&amp;"
+	case "&amp;", "&lt;", "&gt;", "&apos;", "&quot;":
+		return token
+	}
+
+	if strings.HasPrefix(token, "<![CDATA[") {
+		return token
+	}
+	if strings.HasPrefix(token, "&#") {
+		if isLegalCharRef(token) {
+			return token
+		}
+		return ""
+	}
+
+	// Escaping the result keeps entities for markup characters, such as &LT;,
+	// from introducing markup, and turns unknown entities into literal text.
+	return html.EscapeString(html.UnescapeString(token))
+}
+
+// isLegalCharRef reports whether a numeric character reference, such as &#233;
+// or &#xE9;, names a character that XML 1.0 allows.
+func isLegalCharRef(ref string) bool {
+	digits, base := ref[2:len(ref)-1], 10
+	if digits[0] == 'x' {
+		digits, base = digits[1:], 16
+	}
+
+	char, err := strconv.ParseUint(digits, base, 32)
+	if err != nil {
+		return false
+	}
+
+	switch {
+	case char == '\t', char == '\n', char == '\r':
+		return true
+	case char < 0x20, char >= 0xD800 && char <= 0xDFFF, char == 0xFFFE, char == 0xFFFF:
+		return false
+	}
+	return char <= unicode.MaxRune
 }

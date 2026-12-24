@@ -4,15 +4,12 @@ package gogeek
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
 	"golang.org/x/time/rate"
 )
-
-// ErrInvalidOption is wrapped by errors returned when a query option is
-// given an out-of-range or otherwise invalid argument.
-var ErrInvalidOption = errors.New("invalid option")
 
 const (
 	defaultTimeout    = 30 * time.Second
@@ -64,15 +61,24 @@ type ClientOption func(*Client)
 
 // WithHTTPClient replaces the default HTTP client (30 second timeout) with a
 // custom one, for callers who need a specific transport, proxy, or timeout.
+// A nil client is ignored and leaves the default in place.
 func WithHTTPClient(httpClient *http.Client) ClientOption {
 	return func(c *Client) {
+		if httpClient == nil {
+			return
+		}
 		c.httpClient = httpClient
 	}
 }
 
 // WithRateLimit replaces the default rate limit of 2 requests per second.
+// Values below 1 are ignored and leave the default in place, because a limiter
+// that never refills would block every request after the first.
 func WithRateLimit(rps int) ClientOption {
 	return func(c *Client) {
+		if rps < 1 {
+			return
+		}
 		c.limiter = rate.NewLimiter(rate.Limit(rps), 1)
 	}
 }
@@ -80,11 +86,12 @@ func WithRateLimit(rps int) ClientOption {
 // WithRetry replaces the default retry behaviour (5 retries, 2 second base
 // delay) used when BGG responds with a retryable status (202, 429, 503).
 // The delay is the base for exponential backoff and is superseded by a
-// Retry-After response header when present.
+// Retry-After response header when present. A delay of 0 retries without
+// backing off, and negative values of either argument are treated as 0.
 func WithRetry(maxRetries int, delay time.Duration) ClientOption {
 	return func(c *Client) {
-		c.maxRetries = maxRetries
-		c.retryDelay = delay
+		c.maxRetries = max(maxRetries, 0)
+		c.retryDelay = max(delay, 0)
 	}
 }
 
@@ -111,10 +118,17 @@ func NewClient(auth Auth, opts ...ClientOption) *Client {
 
 // Prepare applies authentication headers and rate limiting to req, blocking
 // until the rate limiter permits the request or ctx is done. It allows raw
-// requests to BGG without exposing the client's credentials.
+// requests to BGG without exposing the client's credentials. If ctx would
+// expire before the rate limiter permits the request, Prepare fails at once
+// with an error wrapping context.DeadlineExceeded.
 func (c *Client) Prepare(ctx context.Context, req *http.Request) error {
 	if err := c.limiter.Wait(ctx); err != nil {
-		return err
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		// The limiter reports a wait that would outlast the deadline with an
+		// error of its own that does not wrap the context's.
+		return fmt.Errorf("%w: %v", context.DeadlineExceeded, err)
 	}
 
 	switch c.auth.mode {

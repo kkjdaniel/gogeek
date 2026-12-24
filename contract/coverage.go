@@ -95,8 +95,11 @@ func assertFieldCoverage(t *testing.T, rawXML []byte, model any, endpointName st
 	// Filter out ignored paths (match by suffix so "[@termsofuse]" matches
 	// "items[@termsofuse]", "user[@termsofuse]", etc.)
 	var filtered []string
+	reported := map[string]bool{}
 	for _, u := range unmatched {
-		skip := false
+		// Every element is checked, so repeated ones report the same path.
+		skip := reported[u]
+		reported[u] = true
 		for pattern := range ignoreSet {
 			if strings.HasSuffix(u, pattern) || u == pattern {
 				skip = true
@@ -178,15 +181,10 @@ func checkElement(elem *etree.Element, structType reflect.Type, path string, unm
 		}
 	}
 
-	// Check child elements.
-	seen := map[string]bool{}
+	// Check every child element, including repeated ones: optional fields are
+	// often missing from the first.
 	for _, child := range elem.ChildElements() {
 		tag := child.Tag
-		if seen[tag] {
-			continue // only check each unique element name once
-		}
-		seen[tag] = true
-
 		childPath := path + "." + tag
 
 		if ft, ok := elemFields[tag]; ok {
@@ -197,7 +195,6 @@ func checkElement(elem *etree.Element, structType reflect.Type, path string, unm
 			for _, grandchild := range child.ChildElements() {
 				if grandchild.Tag == nested.childName {
 					checkElement(grandchild, nested.fieldType, childPath+"."+nested.childName, unmatched)
-					break
 				}
 			}
 		} else {

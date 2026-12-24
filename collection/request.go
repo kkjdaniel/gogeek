@@ -10,6 +10,7 @@ import (
 
 	gogeek "github.com/kkjdaniel/gogeek/v3"
 	"github.com/kkjdaniel/gogeek/v3/constants"
+	"github.com/kkjdaniel/gogeek/v3/internal/bggtime"
 	"github.com/kkjdaniel/gogeek/v3/internal/request"
 )
 
@@ -75,6 +76,22 @@ func setFlag(params url.Values, key string, value bool) {
 	} else {
 		params.Set(key, "0")
 	}
+}
+
+// setRating validates a rating and encodes it at full precision, since rounding
+// would move the boundary of the filter.
+func setRating(params url.Values, key string, rating float64) error {
+	// Written so that NaN, which fails every comparison, is rejected too.
+	if !(rating >= 1 && rating <= 10) {
+		return fmt.Errorf("%w: rating must be between 1 and 10, got %g", gogeek.ErrInvalidOption, rating)
+	}
+
+	value := strconv.FormatFloat(rating, 'f', -1, 64)
+	if !strings.Contains(value, ".") {
+		value += ".0"
+	}
+	params.Set(key, value)
+	return nil
 }
 
 // WithVersion adds version info for each item in the collection
@@ -260,11 +277,7 @@ func WithWantParts(wantParts bool) Option {
 // Valid values: 1-10
 func WithMinRating(rating float64) Option {
 	return func(params url.Values) error {
-		if rating < 1 || rating > 10 {
-			return fmt.Errorf("%w: rating must be between 1 and 10, got %g", gogeek.ErrInvalidOption, rating)
-		}
-		params.Set("minrating", fmt.Sprintf("%.1f", rating))
-		return nil
+		return setRating(params, "minrating", rating)
 	}
 }
 
@@ -272,11 +285,7 @@ func WithMinRating(rating float64) Option {
 // Valid values: 1-10
 func WithMaxRating(rating float64) Option {
 	return func(params url.Values) error {
-		if rating < 1 || rating > 10 {
-			return fmt.Errorf("%w: rating must be between 1 and 10, got %g", gogeek.ErrInvalidOption, rating)
-		}
-		params.Set("rating", fmt.Sprintf("%.1f", rating))
-		return nil
+		return setRating(params, "rating", rating)
 	}
 }
 
@@ -284,11 +293,7 @@ func WithMaxRating(rating float64) Option {
 // Valid values: 1-10
 func WithMinBGGRating(rating float64) Option {
 	return func(params url.Values) error {
-		if rating < 1 || rating > 10 {
-			return fmt.Errorf("%w: rating must be between 1 and 10, got %g", gogeek.ErrInvalidOption, rating)
-		}
-		params.Set("minbggrating", fmt.Sprintf("%.1f", rating))
-		return nil
+		return setRating(params, "minbggrating", rating)
 	}
 }
 
@@ -296,11 +301,7 @@ func WithMinBGGRating(rating float64) Option {
 // Valid values: 1-10
 func WithMaxBGGRating(rating float64) Option {
 	return func(params url.Values) error {
-		if rating < 1 || rating > 10 {
-			return fmt.Errorf("%w: rating must be between 1 and 10, got %g", gogeek.ErrInvalidOption, rating)
-		}
-		params.Set("bggrating", fmt.Sprintf("%.1f", rating))
-		return nil
+		return setRating(params, "bggrating", rating)
 	}
 }
 
@@ -342,10 +343,12 @@ func WithCollectionID(collID int) Option {
 	}
 }
 
-// WithModifiedSince restricts results to items modified since date
+// WithModifiedSince restricts results to items modified since the given
+// moment. It is converted to US Central time, the zone BGG reads it in, so
+// the zone of the time.Time does not matter.
 func WithModifiedSince(date time.Time) Option {
 	return func(params url.Values) error {
-		params.Set("modifiedsince", date.Format("2006-01-02 15:04:05"))
+		params.Set("modifiedsince", bggtime.Format(date))
 		return nil
 	}
 }

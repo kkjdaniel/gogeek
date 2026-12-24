@@ -1,5 +1,11 @@
 package plays
 
+import (
+	"encoding/xml"
+	"strconv"
+	"strings"
+)
+
 // Plays is a page of a user's logged plays as returned by the plays endpoint.
 type Plays struct {
 	UserID   int    `xml:"userid,attr"`
@@ -30,10 +36,39 @@ type Player struct {
 	Name          string `xml:"name,attr"`
 	StartPosition string `xml:"startposition,attr"`
 	Color         string `xml:"color,attr"`
-	Score         int    `xml:"score,attr"`
-	New           int    `xml:"new,attr"`
-	Rating        int    `xml:"rating,attr"`
-	Win           int    `xml:"win,attr"`
+	// Score is the player's score, or 0 when the logged score is not a whole
+	// number. BGG accepts any text as a score, so see RawScore for the rest.
+	Score int `xml:"score,attr"`
+	// RawScore is the score exactly as logged, such as "12.5" or "Decisive".
+	RawScore string `xml:"-"`
+	New      int    `xml:"new,attr"`
+	Rating   int    `xml:"rating,attr"`
+	Win      int    `xml:"win,attr"`
+}
+
+// UnmarshalXML decodes a player, leaving Score at 0 when the logged score is
+// not a whole number so that one such score does not fail the whole response.
+func (p *Player) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	type player Player // has no UnmarshalXML, so decoding does not recurse
+
+	var rawScore string
+	attrs := make([]xml.Attr, 0, len(start.Attr))
+	for _, attr := range start.Attr {
+		if attr.Name.Local == "score" {
+			rawScore = attr.Value
+			if _, err := strconv.Atoi(strings.TrimSpace(rawScore)); err != nil {
+				continue
+			}
+		}
+		attrs = append(attrs, attr)
+	}
+	start.Attr = attrs
+
+	if err := d.DecodeElement((*player)(p), &start); err != nil {
+		return err
+	}
+	p.RawScore = rawScore
+	return nil
 }
 
 // PlayItem is the game or item that a play was logged against.

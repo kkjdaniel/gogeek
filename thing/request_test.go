@@ -166,11 +166,11 @@ func TestQueryThing(t *testing.T) {
 						Results: []PollResult{
 							{
 								Values: []ResultValue{
-									{Value: "No necessary in-game text", NumVotes: 8},
-									{Value: "Some necessary text - easily memorized or small crib sheet", NumVotes: 1},
-									{Value: "Moderate in-game text - needs crib sheet or paste ups", NumVotes: 0},
-									{Value: "Extensive use of text - massive conversion needed to be playable", NumVotes: 0},
-									{Value: "Unplayable in another language", NumVotes: 0},
+									{Level: "16", Value: "No necessary in-game text", NumVotes: 8},
+									{Level: "17", Value: "Some necessary text - easily memorized or small crib sheet", NumVotes: 1},
+									{Level: "18", Value: "Moderate in-game text - needs crib sheet or paste ups", NumVotes: 0},
+									{Level: "19", Value: "Extensive use of text - massive conversion needed to be playable", NumVotes: 0},
+									{Level: "20", Value: "Unplayable in another language", NumVotes: 0},
 								},
 							},
 						},
@@ -557,4 +557,37 @@ func TestQueryThing_VideosAcrossBatches(t *testing.T) {
 	require.Len(t, result.Items, 25)
 	require.NotNil(t, result.Items[24].Videos, "the second batch should carry videos too")
 	require.Equal(t, 1, result.Items[24].Videos.Total)
+}
+
+func TestQueryThing_InboundLinks(t *testing.T) {
+	defer testutils.ActivateMocks()()
+
+	testutils.SetupMockResponderWithBody(t, constants.ThingEndpoint+"?id=9&stats=1", `<items>
+		<item type="boardgameexpansion" id="9">
+			<link type="boardgameexpansion" id="13" value="Base Game" inbound="true"/>
+			<link type="boardgameexpansion" id="14" value="Further Expansion"/>
+		</item>
+	</items>`, 200)
+
+	client := gogeek.NewClient(gogeek.APIKey("test-key"))
+	result, err := Query(context.Background(), client, []int{9})
+	require.NoError(t, err)
+	require.Equal(t, []Link{
+		{Type: "boardgameexpansion", ID: 13, Value: "Base Game", Inbound: true},
+		{Type: "boardgameexpansion", ID: 14, Value: "Further Expansion"},
+	}, result.Items[0].Links)
+}
+
+func TestQueryThing_DescriptionEntities(t *testing.T) {
+	defer testutils.ActivateMocks()()
+
+	// BGG escapes descriptions twice.
+	testutils.SetupMockResponderWithBody(t, constants.ThingEndpoint+"?id=1&stats=1",
+		`<items><item type="boardgame" id="1"><description>One&amp;#10;&amp;ldquo;two&amp;rdquo; &amp;ndash; Q&amp;amp;A</description></item></items>`, 200)
+
+	client := gogeek.NewClient(gogeek.APIKey("test-key"))
+	result, err := Query(context.Background(), client, []int{1})
+	require.NoError(t, err)
+	require.Len(t, result.Items, 1)
+	require.Equal(t, "One\n\u201ctwo\u201d \u2013 Q&A", result.Items[0].Description)
 }

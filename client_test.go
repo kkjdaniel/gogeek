@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/time/rate"
 )
 
 func TestNewClient_Defaults(t *testing.T) {
@@ -63,6 +64,13 @@ func TestWithHTTPClient(t *testing.T) {
 	require.Same(t, custom, client.HTTPClient(), "Custom HTTP client should be used")
 }
 
+func TestWithHTTPClient_IgnoresNil(t *testing.T) {
+	client := NewClient(APIKey("test-key"), WithHTTPClient(nil))
+
+	require.NotNil(t, client.HTTPClient(), "a nil client would panic on the first request")
+	require.Equal(t, defaultTimeout, client.HTTPClient().Timeout)
+}
+
 func TestWithRetry(t *testing.T) {
 	client := NewClient(APIKey("test-key"), WithRetry(2, 100*time.Millisecond))
 
@@ -105,4 +113,32 @@ func TestWithRateLimit(t *testing.T) {
 	duration := time.Since(start)
 	require.Greater(t, duration, 150*time.Millisecond, "10 rps should space requests ~100ms apart")
 	require.Less(t, duration, 400*time.Millisecond, "10 rps should not wait too long")
+}
+
+func TestWithRateLimit_IgnoresValuesBelowOne(t *testing.T) {
+	for _, rps := range []int{0, -1} {
+		client := NewClient(APIKey("test-key"), WithRateLimit(rps))
+		require.Equal(t, rate.Limit(defaultRateLimit), client.limiter.Limit(),
+			"%d rps would block forever, so the default should stay", rps)
+	}
+}
+
+func TestWithRetry_ClampsNegativeValues(t *testing.T) {
+	client := NewClient(APIKey("test-key"), WithRetry(-1, -time.Second))
+
+	maxRetries, delay := client.RetryPolicy()
+	require.Zero(t, maxRetries)
+	require.Zero(t, delay)
+}
+
+func TestPrepare_WaitExceedsDeadline(t *testing.T) {
+	client := NewClient(APIKey("test-key"), WithRateLimit(1))
+
+	req, err := http.NewRequest(http.MethodGet, "https://example.com", nil)
+	require.NoError(t, err)
+	require.NoError(t, client.Prepare(context.Background(), req))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, client.Prepare(ctx, req), context.DeadlineExceeded)
 }

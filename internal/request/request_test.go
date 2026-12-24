@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -74,7 +76,7 @@ func TestFetchAndUnmarshal_HTTPError(t *testing.T) {
 	err := FetchAndUnmarshal(context.Background(), testClient(), testURL, &result)
 
 	require.Error(t, err, "FetchAndUnmarshal should return an error when HTTP request fails")
-	require.True(t, errors.Is(err, ErrHTTPError), "Error should be of type ErrHTTPError")
+	require.True(t, errors.Is(err, gogeek.ErrHTTPError), "Error should be of type ErrHTTPError")
 }
 
 func TestFetchAndUnmarshal_BadStatusCode(t *testing.T) {
@@ -87,7 +89,7 @@ func TestFetchAndUnmarshal_BadStatusCode(t *testing.T) {
 	err := FetchAndUnmarshal(context.Background(), testClient(), testURL, &result)
 
 	require.Error(t, err, "FetchAndUnmarshal should return an error when status is not 200")
-	require.True(t, errors.Is(err, ErrUnexpectedStatusCode), "Error should be of type ErrUnexpectedStatusCode")
+	require.True(t, errors.Is(err, gogeek.ErrUnexpectedStatusCode), "Error should be of type ErrUnexpectedStatusCode")
 	require.Contains(t, err.Error(), "404", "Error should include the status code")
 }
 
@@ -102,7 +104,7 @@ func TestFetchAndUnmarshal_ServerErrorFailsFast(t *testing.T) {
 	err := FetchAndUnmarshal(context.Background(), testClient(), testURL, &result)
 
 	require.Error(t, err)
-	require.True(t, errors.Is(err, ErrUnexpectedStatusCode), "Error should be of type ErrUnexpectedStatusCode")
+	require.True(t, errors.Is(err, gogeek.ErrUnexpectedStatusCode), "Error should be of type ErrUnexpectedStatusCode")
 	require.Equal(t, 1, callCount, "500 responses should not be retried")
 }
 
@@ -117,7 +119,7 @@ func TestFetchAndUnmarshal_InvalidXML(t *testing.T) {
 	err := FetchAndUnmarshal(context.Background(), testClient(), testURL, &result)
 
 	require.Error(t, err, "FetchAndUnmarshal should return an error with invalid XML")
-	require.True(t, errors.Is(err, ErrUnmarshalError), "Error should be of type ErrUnmarshalError")
+	require.True(t, errors.Is(err, gogeek.ErrUnmarshalError), "Error should be of type ErrUnmarshalError")
 }
 
 func TestFetchAndUnmarshal_UnmarshalError(t *testing.T) {
@@ -136,7 +138,7 @@ func TestFetchAndUnmarshal_UnmarshalError(t *testing.T) {
 	err := FetchAndUnmarshal(context.Background(), testClient(), testURL, &result)
 
 	require.Error(t, err, "FetchAndUnmarshal should return an error when unmarshaling fails")
-	require.True(t, errors.Is(err, ErrUnmarshalError), "Error should be of type ErrUnmarshalError")
+	require.True(t, errors.Is(err, gogeek.ErrUnmarshalError), "Error should be of type ErrUnmarshalError")
 }
 
 func TestFetchAndUnmarshal_InvalidURL(t *testing.T) {
@@ -144,7 +146,7 @@ func TestFetchAndUnmarshal_InvalidURL(t *testing.T) {
 	err := FetchAndUnmarshal(context.Background(), testClient(), "http://example.com/\x7f", &result)
 
 	require.Error(t, err, "FetchAndUnmarshal should return an error when the request cannot be built")
-	require.True(t, errors.Is(err, ErrHTTPError), "Error should be of type ErrHTTPError")
+	require.True(t, errors.Is(err, gogeek.ErrHTTPError), "Error should be of type ErrHTTPError")
 }
 
 func TestFetchAndUnmarshal_EmptyBody(t *testing.T) {
@@ -156,7 +158,7 @@ func TestFetchAndUnmarshal_EmptyBody(t *testing.T) {
 	var result struct{}
 	err := FetchAndUnmarshal(context.Background(), testClient(), testURL, &result)
 
-	require.True(t, errors.Is(err, ErrEmptyResponse), "Error should be of type ErrEmptyResponse")
+	require.True(t, errors.Is(err, gogeek.ErrEmptyResponse), "Error should be of type ErrEmptyResponse")
 }
 
 func TestFetchAndUnmarshal_BodyReadError(t *testing.T) {
@@ -177,7 +179,7 @@ func TestFetchAndUnmarshal_BodyReadError(t *testing.T) {
 	err := FetchAndUnmarshal(context.Background(), testClient(), testURL, &result)
 
 	require.Error(t, err, "FetchAndUnmarshal should return an error when the body cannot be read")
-	require.True(t, errors.Is(err, ErrHTTPError), "Error should be of type ErrHTTPError")
+	require.True(t, errors.Is(err, gogeek.ErrHTTPError), "Error should be of type ErrHTTPError")
 	require.Contains(t, err.Error(), "connection reset", "Error should include the underlying read error")
 }
 
@@ -224,7 +226,7 @@ func TestFetchAndUnmarshal_Status202_ExceedsRetries(t *testing.T) {
 	err := FetchAndUnmarshal(context.Background(), client, testURL, &result)
 
 	require.Error(t, err, "FetchAndUnmarshal should fail after exceeding retries")
-	require.True(t, errors.Is(err, ErrMaxRetriesExceeded), "Error should be of type ErrMaxRetriesExceeded")
+	require.True(t, errors.Is(err, gogeek.ErrMaxRetriesExceeded), "Error should be of type ErrMaxRetriesExceeded")
 	require.Contains(t, err.Error(), "exceeded maximum retries")
 }
 
@@ -266,7 +268,7 @@ func TestFetchAndUnmarshal_Status429_ExceedsRetries(t *testing.T) {
 	err := FetchAndUnmarshal(context.Background(), client, testURL, &result)
 
 	require.Error(t, err, "FetchAndUnmarshal should fail after exhausting 429 retries")
-	require.True(t, errors.Is(err, ErrUnexpectedStatusCode),
+	require.True(t, errors.Is(err, gogeek.ErrUnexpectedStatusCode),
 		"429 exhaustion should wrap ErrUnexpectedStatusCode, not ErrMaxRetriesExceeded")
 	require.Contains(t, err.Error(), "429", "Error should include the status code")
 }
@@ -370,6 +372,10 @@ func TestBackoffDelay(t *testing.T) {
 	require.Equal(t, 5*time.Second, backoffDelay(base, 0, 5*time.Second))
 	require.Equal(t, maxBackoff, backoffDelay(base, 0, time.Hour))
 
+	// A zero base retries at once, unless the server asks for a delay.
+	require.Zero(t, backoffDelay(0, 3, 0))
+	require.Equal(t, 5*time.Second, backoffDelay(0, 0, 5*time.Second))
+
 	// Exponential growth with jitter: delay for attempt n is in [d/2, d]
 	// where d = base * 2^n, capped at maxBackoff.
 	for attempt := 0; attempt < 10; attempt++ {
@@ -394,6 +400,12 @@ func TestFixMalformedXML(t *testing.T) {
 		{"escapes unknown entities", "<a>&bogus;</a>", "<a>&amp;bogus;</a>"},
 		{"escapes bare ampersands", "<a>Dungeons & Dragons</a>", "<a>Dungeons &amp; Dragons</a>"},
 		{"strips control characters", "<a>bad\x00\x0Bchars\ttab</a>", "<a>badchars\ttab</a>"},
+		{"strips references to forbidden characters", "<a>a&#8;b&#x1F;c&#0;d&#xFFFE;e&#99999999999;f</a>", "<a>abcdef</a>"},
+		{"keeps references to whitespace", "<a>&#9;&#10;&#13;</a>", "<a>&#9;&#10;&#13;</a>"},
+		{"unescapes HTML entities containing digits", "<a>&frac12; m&sup2;</a>", "<a>\u00bd m\u00b2</a>"},
+		{"keeps uppercase markup entities escaped", `<a b="&QUOT;">&LT;&GT;&AMP;</a>`, `<a b="&#34;">&lt;&gt;&amp;</a>`},
+		{"replaces invalid UTF-8", "<a>a\xffb</a>", "<a>a\uFFFDb</a>"},
+		{"leaves CDATA untouched", "<a><![CDATA[x & y &eacute; &#8;]]></a>", "<a><![CDATA[x & y &eacute; &#8;]]></a>"},
 	}
 
 	for _, tt := range tests {
@@ -401,4 +413,83 @@ func TestFixMalformedXML(t *testing.T) {
 			require.Equal(t, tt.expected, string(fixMalformedXML([]byte(tt.input))))
 		})
 	}
+}
+
+func TestFixMalformedXML_ManyCDATASections(t *testing.T) {
+	var input strings.Builder
+	input.WriteString("<a>")
+	for i := range 25 {
+		fmt.Fprintf(&input, "<b><![CDATA[%c & co]]></b>", 'A'+i)
+	}
+	input.WriteString("</a>")
+
+	require.Equal(t, input.String(), string(fixMalformedXML([]byte(input.String()))))
+}
+
+func TestFetchAndUnmarshal_ErrorBody(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		message string
+	}{
+		{"error list", `<?xml version="1.0"?><errors><error><message>Invalid username specified</message></error></errors>`, "Invalid username specified"},
+		{"message attribute", `<error message="Not Found"/>`, "Not Found"},
+		{"message element", `<error><message>Rate limit exceeded.</message></error>`, "Rate limit exceeded."},
+		{"message box", "<div class='messagebox error'>\n\t\tInvalid object or user\n\t</div>", "Invalid object or user"},
+		{"error inside the root", "<guild id=\"0\">\n<error>Guild not found.</error>\n</guild>", "Guild not found."},
+		{"no message", `<errors/>`, "no message given"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer testutils.ActivateMocks()()
+
+			testURL := "https://example.com/api/error-body"
+			testutils.SetupMockResponderWithBody(t, testURL, tt.body, http.StatusOK)
+
+			var result struct{}
+			err := FetchAndUnmarshal(context.Background(), testClient(), testURL, &result)
+			require.ErrorIs(t, err, gogeek.ErrAPIError)
+			require.ErrorContains(t, err, tt.message)
+		})
+	}
+
+	for _, body := range []string{`<items/>`, `<items><item/><error>not first</error></items>`, `<item><errors/></item>`} {
+		require.NoError(t, findAPIError([]byte(body)), "%s holds data", body)
+	}
+}
+
+func TestFetchAndUnmarshal_DeadlineDuringRequest(t *testing.T) {
+	defer testutils.ActivateMocks()()
+
+	testURL := "https://example.com/api/slow"
+	httpmock.RegisterResponder("GET", testURL,
+		func(req *http.Request) (*http.Response, error) {
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	var result struct{}
+	err := FetchAndUnmarshal(ctx, testClient(), testURL, &result)
+	require.ErrorIs(t, err, gogeek.ErrHTTPError)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestFetchAndUnmarshal_NegativeRetriesDoNotLoop(t *testing.T) {
+	defer testutils.ActivateMocks()()
+
+	testURL := "https://example.com/api/no-retries"
+	callCount := 0
+	testutils.SetupCountingResponder(t, testURL, http.StatusServiceUnavailable, "", &callCount)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	var result struct{}
+	err := FetchAndUnmarshal(ctx, testClient(gogeek.WithRetry(-1, 0)), testURL, &result)
+	require.ErrorIs(t, err, gogeek.ErrUnexpectedStatusCode)
+	require.Equal(t, 1, callCount)
 }

@@ -58,6 +58,7 @@ func TestQueryPlays(t *testing.T) {
 						Name:     "Example User",
 						Color:    "Blue",
 						Score:    4,
+						RawScore: "4",
 						New:      0,
 						Rating:   0,
 						Win:      1,
@@ -68,6 +69,7 @@ func TestQueryPlays(t *testing.T) {
 						Name:     "Player Two",
 						Color:    "Red",
 						Score:    4,
+						RawScore: "4",
 						New:      0,
 						Rating:   0,
 						Win:      1,
@@ -131,4 +133,38 @@ func TestPlaysOptions_Invalid(t *testing.T) {
 	result, err := Query(context.Background(), client, "example_user", WithPage(0))
 	assert.ErrorIs(t, err, gogeek.ErrInvalidOption)
 	assert.Nil(t, result)
+}
+
+func TestQueryPlays_NonIntegerScores(t *testing.T) {
+	tests := []struct {
+		logged   string
+		expected int
+	}{
+		{"42", 42},
+		{"-3", -3},
+		{"", 0},
+		{"12.5", 0},
+		{"Decisive", 0},
+		{"99999999999999999999", 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.logged, func(t *testing.T) {
+			defer testutils.ActivateMocks()()
+
+			testutils.SetupMockResponderWithBody(t, constants.PlaysEndpoint+"?username=example_user",
+				`<plays total="1" page="1"><play id="1"><players>
+					<player name="One" score="`+tt.logged+`" win="1"/>
+					<player name="Two" score="7" win="0"/>
+				</players></play></plays>`, 200)
+
+			client := gogeek.NewClient(gogeek.APIKey("test-key"))
+			plays, err := Query(context.Background(), client, "example_user")
+			require.NoError(t, err, "one odd score should not fail the whole page")
+			require.Equal(t, []Player{
+				{Name: "One", Score: tt.expected, RawScore: tt.logged, Win: 1},
+				{Name: "Two", Score: 7, RawScore: "7"},
+			}, plays.Plays[0].Players)
+		})
+	}
 }

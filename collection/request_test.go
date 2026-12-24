@@ -2,6 +2,7 @@ package collection
 
 import (
 	"context"
+	"math"
 	"net/url"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	gogeek "github.com/kkjdaniel/gogeek/v3"
 	"github.com/kkjdaniel/gogeek/v3/constants"
 	"github.com/kkjdaniel/gogeek/v3/internal/testutils"
+	"github.com/kkjdaniel/gogeek/v3/thing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
@@ -161,6 +163,10 @@ func TestCollectionOptions(t *testing.T) {
 		{"WithMaxRating", WithMaxRating(9.0), map[string]string{"rating": "9.0"}},
 		{"WithMinBGGRating", WithMinBGGRating(8.0), map[string]string{"minbggrating": "8.0"}},
 		{"WithMaxBGGRating", WithMaxBGGRating(9.5), map[string]string{"bggrating": "9.5"}},
+		{"WithMinRatingPrecise", WithMinRating(7.25), map[string]string{"minrating": "7.25"}},
+		{"WithMaxRatingPrecise", WithMaxRating(9.96), map[string]string{"rating": "9.96"}},
+		{"WithMinBGGRatingPrecise", WithMinBGGRating(7.125), map[string]string{"minbggrating": "7.125"}},
+		{"WithMaxBGGRatingPrecise", WithMaxBGGRating(7.75), map[string]string{"bggrating": "7.75"}},
 		{"WithMinPlays", WithMinPlays(5), map[string]string{"minplays": "5"}},
 		{"WithMaxPlays", WithMaxPlays(10), map[string]string{"maxplays": "10"}},
 		{"WithShowPrivate", WithShowPrivate(), map[string]string{"showprivate": "1"}},
@@ -171,7 +177,7 @@ func TestCollectionOptions(t *testing.T) {
 		params := url.Values{}
 		testDate := time.Date(2025, 4, 1, 12, 30, 0, 0, time.UTC)
 		require.NoError(t, WithModifiedSince(testDate)(params))
-		assert.Equal(t, "2025-04-01 12:30:00", params.Get("modifiedsince"))
+		assert.Equal(t, "2025-04-01 07:30:00", params.Get("modifiedsince"), "should be sent in US Central time")
 	})
 
 	for _, tt := range tests {
@@ -202,7 +208,7 @@ func TestInvalidParameterValues(t *testing.T) {
 	})
 
 	t.Run("Rating invalid bounds", func(t *testing.T) {
-		for _, invalid := range []float64{0.5, 10.5, -1.0, 11.0} {
+		for _, invalid := range []float64{0.5, 10.5, -1.0, 11.0, math.NaN()} {
 			params := url.Values{}
 			err := WithMinRating(invalid)(params)
 			assert.ErrorIs(t, err, gogeek.ErrInvalidOption,
@@ -216,7 +222,7 @@ func TestInvalidParameterValues(t *testing.T) {
 	})
 
 	t.Run("BGG rating invalid bounds", func(t *testing.T) {
-		for _, invalid := range []float64{0.5, 10.5, -1.0, 11.0} {
+		for _, invalid := range []float64{0.5, 10.5, -1.0, 11.0, math.NaN()} {
 			params := url.Values{}
 			err := WithMinBGGRating(invalid)(params)
 			assert.ErrorIs(t, err, gogeek.ErrInvalidOption,
@@ -284,4 +290,60 @@ func TestMultipleOptions(t *testing.T) {
 	}
 
 	assert.Equal(t, len(expected), len(params))
+}
+
+func TestQueryCollection_OptionalFields(t *testing.T) {
+	defer testutils.ActivateMocks()()
+
+	testutils.SetupMockResponderWithBody(t, constants.CollectionEndpoint+"?username=testuser&version=1", `<items totalitems="2">
+		<item objectid="1"><name>Plain</name><status wishlist="0"/></item>
+		<item objectid="2">
+			<name>Localised</name>
+			<originalname>Original</originalname>
+			<status wishlist="1" wishlistpriority="2"/>
+			<version>
+				<item type="boardgameversion" id="712636">
+					<link type="boardgameversion" id="2" value="Original" inbound="true"/>
+					<name type="primary" sortindex="1" value="Localised edition"/>
+					<yearpublished value="2024"/>
+				</item>
+			</version>
+		</item>
+	</items>`, 200)
+
+	client := gogeek.NewClient(gogeek.APIKey("test-key"))
+	result, err := Query(context.Background(), client, "testuser", WithVersion())
+	require.NoError(t, err)
+
+	expected := []CollectionItem{
+		{ObjectID: 1, Name: "Plain"},
+		{
+			ObjectID:     2,
+			Name:         "Localised",
+			OriginalName: "Original",
+			Status:       ItemStatus{Wishlist: 1, WishlistPriority: 2},
+			Version: &thing.Version{
+				Type:          "boardgameversion",
+				ID:            712636,
+				Name:          []thing.Name{{Type: "primary", SortIndex: 1, Value: "Localised edition"}},
+				YearPublished: thing.IntValue{Value: 2024},
+				Links:         []thing.VersionLink{{Type: "boardgameversion", ID: 2, Value: "Original", Inbound: true}},
+			},
+		},
+	}
+	if diff := cmp.Diff(expected, result.Items); diff != "" {
+		t.Errorf("Collection mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestQueryCollection_UnknownUser(t *testing.T) {
+	defer testutils.ActivateMocks()()
+
+	testutils.SetupMockResponderWithBody(t, constants.CollectionEndpoint+"?username=nobody",
+		`<errors><error><message>Invalid username specified</message></error></errors>`, 200)
+
+	client := gogeek.NewClient(gogeek.APIKey("test-key"))
+	result, err := Query(context.Background(), client, "nobody")
+	require.ErrorContains(t, err, "Invalid username specified")
+	require.Nil(t, result)
 }

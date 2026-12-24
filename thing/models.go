@@ -53,10 +53,13 @@ type StringValue struct {
 }
 
 // Link relates an item to another BGG entity, such as a category, mechanic, designer, or publisher.
+// Inbound is true on links that point from the related entity to the item: on
+// an expansion, the inbound boardgameexpansion links are the games it expands.
 type Link struct {
-	Type  string `xml:"type,attr"`
-	ID    int    `xml:"id,attr"`
-	Value string `xml:"value,attr"`
+	Type    string `xml:"type,attr"`
+	ID      int    `xml:"id,attr"`
+	Value   string `xml:"value,attr"`
+	Inbound bool   `xml:"inbound,attr"`
 }
 
 // Statistics holds the community rating statistics for an item, such as average rating, rankings, and ownership counts.
@@ -186,13 +189,17 @@ type Poll struct {
 
 // PollResult is a group of vote tallies for one poll option, such as a specific player count.
 type PollResult struct {
-	NumPlayers string        `xml:"numplayers,attr,omitempty"`
-	Level      string        `xml:"level,attr,omitempty"`
-	Values     []ResultValue `xml:"result"`
+	NumPlayers string `xml:"numplayers,attr,omitempty"`
+	// Level is always empty, because BGG reports the level on each answer. Use
+	// ResultValue.Level instead.
+	Level  string        `xml:"level,attr,omitempty"`
+	Values []ResultValue `xml:"result"`
 }
 
 // ResultValue is a single poll answer and the number of votes it received.
+// Level is only set in the language dependence poll.
 type ResultValue struct {
+	Level    string `xml:"level,attr"`
 	Value    string `xml:"value,attr"`
 	NumVotes int    `xml:"numvotes,attr"`
 }

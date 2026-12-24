@@ -70,7 +70,7 @@ func TestThreadOptions(t *testing.T) {
 		expected map[string]string
 	}{
 		{"WithMinArticleID", WithMinArticleID(456), map[string]string{"minarticleid": "456"}},
-		{"WithMinArticleDate", WithMinArticleDate(time.Date(2025, 1, 15, 10, 30, 0, 0, time.UTC)), map[string]string{"minarticledate": "2025-01-15 10:30:00"}},
+		{"WithMinArticleDate", WithMinArticleDate(time.Date(2025, 1, 15, 10, 30, 0, 0, time.UTC)), map[string]string{"minarticledate": "2025-01-15 04:30:00"}},
 		{"WithCount", WithCount(50), map[string]string{"count": "50"}},
 	}
 

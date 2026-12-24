@@ -28,6 +28,32 @@ Only include the sections that apply. GitHub release notes should copy the
 entry verbatim rather than using a different format.
 -->
 
+## v3.3.0
+
+Some queries that used to return wrong or empty data without an error now behave differently, so check the Fixed section before upgrading.
+
+### New
+
+- The errors that queries return can now be checked with `errors.Is`: `gogeek.ErrAPIError`, `ErrMaxRetriesExceeded`, `ErrUnexpectedStatusCode`, `ErrHTTPError`, `ErrEmptyResponse` and `ErrUnmarshalError`.
+- `collection.CollectionItem` gains `Version` (populated by `WithVersion`) and `OriginalName`, and `collection.ItemStatus` gains `WishlistPriority`.
+- `family.Item` gains `AlternateNames`.
+- `plays.Player` gains `RawScore`, the score exactly as it was logged.
+- `thing.Link` gains `Inbound`, which tells an expansion's base game apart from its other links, and `thing.ResultValue` gains `Level` for the language dependence poll.
+
+### Fixed
+
+- Queries for an unknown user or guild return an error wrapping `gogeek.ErrAPIError` with BGG's message, instead of an empty result and no error.
+- `collection.WithModifiedSince` and `thread.WithMinArticleDate` convert the given time to US Central, the zone BGG reads it in. Previously the clock time was sent as it was, so the filter could be hours out. Code that already converts to US Central is unaffected.
+- `thing.Item.Description` and `family.Item.Description` no longer contain HTML entities such as `&ldquo;` and `&#10;`, which are now the characters they stand for, including line breaks. Code that unescapes descriptions itself can stop doing so.
+- `family.Item.Name` is the family's primary name, rather than whichever name BGG listed last.
+- A play logged with a non-integer score no longer makes `plays.Query` fail for the whole page.
+- Responses with more than 10 CDATA sections are no longer corrupted.
+- Characters that XML forbids, invalid UTF-8 and unusual entities no longer make a whole response fail to parse, and entities with digits in their name, such as `&frac12;`, are decoded.
+- Collection rating filters are sent at full precision instead of being rounded to one decimal place, and reject NaN.
+- `WithRateLimit` ignores values below 1, which made the second request hang, and `WithHTTPClient` ignores nil, which made the first query panic.
+- `WithRetry` treats a negative retry count as 0 instead of retrying forever, and a delay of 0 retries at once instead of waiting up to 30 seconds.
+- Timeouts and cancellations can always be detected with `errors.Is(err, context.DeadlineExceeded)` or `context.Canceled`.
+
 ## v3.2.0
 
 ### New
